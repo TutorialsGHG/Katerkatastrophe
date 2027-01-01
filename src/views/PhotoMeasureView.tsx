@@ -1,9 +1,9 @@
 import { useMemo, useRef, useState } from 'react';
 import { alcoholGrams, glassVolumeAtHeight } from '../core/calc';
 import { DEFAULT_ROI, detectFillLine, loadImageToCanvasData } from '../core/fillDetect';
-import { formatGrams, formatMl, makeId } from '../core/format';
+import { formatGrams, formatMl } from '../core/format';
 import type { GlassTemplate } from '../core/types';
-import { IconAlert, IconCamera, IconCheck, IconPlus } from '../components/Icons';
+import { IconAlert, IconCamera, IconCheck } from '../components/Icons';
 
 interface PhotoMeasureViewProps {
   glasses: GlassTemplate[];
@@ -22,12 +22,52 @@ interface PhotoState {
   imageData: ImageData;
   heightFraction: number;
   confident: boolean;
-  autoDetected: boolean;
 }
+
+interface SpiritPreset {
+  id: string;
+  label: string;
+  abv: number;
+}
+
+const SPIRIT_PRESETS: SpiritPreset[] = [
+  { id: 'vodka', label: 'Vodka', abv: 37.5 },
+  { id: 'rum', label: 'Rum', abv: 40 },
+  { id: 'gin', label: 'Gin', abv: 40 },
+  { id: 'korn', label: 'Korn', abv: 32 },
+  { id: 'whisky', label: 'Whisky', abv: 40 },
+  { id: 'likoer', label: 'Likör', abv: 15 },
+];
+
+const SIMPLE_GLASSES: GlassTemplate[] = [
+  {
+    id: 'simple-small',
+    name: 'Klein',
+    volumeMl: 250,
+    bottomDiameterMm: 62,
+    topDiameterMm: 74,
+    heightMm: 105,
+  },
+  {
+    id: 'simple-normal',
+    name: 'Normal',
+    volumeMl: 350,
+    bottomDiameterMm: 62,
+    topDiameterMm: 78,
+    heightMm: 138,
+  },
+  {
+    id: 'simple-big',
+    name: 'Groß',
+    volumeMl: 500,
+    bottomDiameterMm: 64,
+    topDiameterMm: 90,
+    heightMm: 145,
+  },
+];
 
 function GlassStencil({ glass }: { glass: GlassTemplate }) {
   const { topY, bottomY, topHalfW, bottomHalfW } = DEFAULT_ROI;
-  // Slightly mirror actual taper ratio clamped to reasonable visual width
   const ratio = Math.min(1.5, Math.max(0.65, glass.bottomDiameterMm / Math.max(1, glass.topDiameterMm)));
   const bHalf = Math.min(topHalfW, bottomHalfW * (ratio / 0.85));
 
@@ -102,23 +142,26 @@ function DraggableStage({
     >
       <img src={photo.dataUrl} alt={label} draggable={false} />
       <GlassStencil glass={glass} />
-      <div className="photo-line-handle" style={{ top: `${linePercent}%` }}>
-        <div className="photo-line-bar" />
-        <span className="photo-line-tag">{Math.round(ml)} ml</span>
+      <div className="photo-line-handle" style={{ top: `${linePercent}%`, height: 40, marginTop: -20 }}>
+        <div className="photo-line-bar" style={{ height: 3 }} />
+        <span className="photo-line-tag" style={{ fontSize: '0.82rem', padding: '4px 9px' }}>
+          {Math.round(ml)} ml
+        </span>
       </div>
     </div>
   );
 }
 
 export function PhotoMeasureView({
-  glasses,
   withFoodDefault,
-  onSaveGlass,
   onAddMeasuredDrink,
 }: PhotoMeasureViewProps) {
-  const [glassId, setGlassId] = useState(glasses[0]?.id ?? '');
-  const [spiritName, setSpiritName] = useState('Vodka / Mische');
-  const [spiritAbv, setSpiritAbv] = useState('37.5');
+  const [spiritId, setSpiritId] = useState<string>(
+    () => (typeof localStorage !== 'undefined' && localStorage.getItem('kater_last_spirit')) || 'vodka',
+  );
+  const [sizeId, setSizeId] = useState<string>(
+    () => (typeof localStorage !== 'undefined' && localStorage.getItem('kater_last_glass')) || 'simple-normal',
+  );
   const [withFood, setWithFood] = useState(withFoodDefault);
 
   const [photo1, setPhoto1] = useState<PhotoState | null>(null);
@@ -126,17 +169,21 @@ export function PhotoMeasureView({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const [showNewGlass, setShowNewGlass] = useState(false);
-  const [ngName, setNgName] = useState('');
-  const [ngVol, setNgVol] = useState('400');
-  const [ngBot, setNgBot] = useState('60');
-  const [ngTop, setNgTop] = useState('80');
-  const [ngHeight, setNgHeight] = useState('140');
-
   const input1Ref = useRef<HTMLInputElement | null>(null);
   const input2Ref = useRef<HTMLInputElement | null>(null);
 
-  const glass = glasses.find((g) => g.id === glassId) ?? glasses[0];
+  const spirit = SPIRIT_PRESETS.find((s) => s.id === spiritId) ?? SPIRIT_PRESETS[0];
+  const glass = SIMPLE_GLASSES.find((g) => g.id === sizeId) ?? SIMPLE_GLASSES[1];
+
+  const selectSpirit = (id: string) => {
+    setSpiritId(id);
+    if (typeof localStorage !== 'undefined') localStorage.setItem('kater_last_spirit', id);
+  };
+
+  const selectSize = (id: string) => {
+    setSizeId(id);
+    if (typeof localStorage !== 'undefined') localStorage.setItem('kater_last_glass', id);
+  };
 
   const handleFile = async (slot: 1 | 2, file: File) => {
     setBusy(true);
@@ -150,176 +197,110 @@ export function PhotoMeasureView({
           imageData,
           heightFraction: res.heightFraction,
           confident: res.confident,
-          autoDetected: true,
         });
       } else {
         const minH = photo1 ? Math.min(0.9, photo1.heightFraction + 0.03) : 0.05;
-        const res = detectFillLine(
-          imageData,
-          DEFAULT_ROI,
-          photo1?.imageData ?? null,
-          minH,
-          0.98,
-        );
+        const res = detectFillLine(imageData, DEFAULT_ROI, photo1?.imageData ?? null, minH, 0.98);
         setPhoto2({
           dataUrl,
           imageData,
           heightFraction: res.heightFraction,
           confident: res.confident,
-          autoDetected: true,
         });
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Foto konnte nicht verarbeitet werden.');
+      setError(err instanceof Error ? err.message : 'Foto konnte nicht geladen werden.');
     } finally {
       setBusy(false);
     }
   };
 
   const result = useMemo(() => {
-    if (!glass || !photo1) return null;
+    if (!photo1) return null;
     const spiritMl = glassVolumeAtHeight(glass, photo1.heightFraction);
-    const totalMl = photo2 ? Math.max(spiritMl, glassVolumeAtHeight(glass, photo2.heightFraction)) : spiritMl;
-    const abv = Math.max(0, Math.min(100, Number(spiritAbv) || 0));
-    const grams = alcoholGrams(spiritMl, abv);
-    const effectiveAbv = totalMl > 0 ? (grams / (totalMl * 0.8)) * 100 : abv;
-    return { spiritMl, totalMl, grams, effectiveAbv, spiritAbvNum: abv };
-  }, [glass, photo1, photo2, spiritAbv]);
+    const totalMl = photo2
+      ? Math.max(spiritMl, glassVolumeAtHeight(glass, photo2.heightFraction))
+      : glass.volumeMl;
+    const grams = alcoholGrams(spiritMl, spirit.abv);
+    const effectiveAbv = totalMl > 0 ? (grams / (totalMl * 0.8)) * 100 : spirit.abv;
+    return { spiritMl, totalMl, grams, effectiveAbv };
+  }, [glass, photo1, photo2, spirit.abv]);
 
-  const handleLog = () => {
+  const handleQuickLog = (cl: number, label: string) => {
+    onAddMeasuredDrink({
+      name: `${spirit.label}-Mische ${label}`,
+      volumeMl: cl * 10,
+      abvPercent: spirit.abv,
+      withFood,
+    });
+  };
+
+  const handleLogPhoto = () => {
     if (!result) return;
     onAddMeasuredDrink({
-      name: `${spiritName.trim() || 'Mische'} (Foto)`,
+      name: `${spirit.label}-Mische (Foto)`,
       volumeMl: Math.round(result.totalMl),
       abvPercent: Number(result.effectiveAbv.toFixed(1)),
       withFood,
     });
-    // Discard photos from memory right away
     setPhoto1(null);
     setPhoto2(null);
   };
 
-  const handleAddGlass = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!ngName.trim()) return;
-    const created: GlassTemplate = {
-      id: makeId(),
-      name: ngName.trim(),
-      volumeMl: Math.max(20, Number(ngVol) || 300),
-      bottomDiameterMm: Math.max(10, Number(ngBot) || 60),
-      topDiameterMm: Math.max(10, Number(ngTop) || 70),
-      heightMm: Math.max(20, Number(ngHeight) || 120),
-    };
-    onSaveGlass(created);
-    setGlassId(created.id);
-    setShowNewGlass(false);
-    setNgName('');
-  };
-
   return (
     <>
+      {/* 1-tap spirit + glass size (no typing, no mm, remembered automatically) */}
       <section className="panel">
-        <div className="toggle-row" style={{ padding: '0 0 10px' }}>
-          <h2 className="section-title" style={{ margin: 0 }}>
-            1. Glas & Spirituose
-          </h2>
+        <h2 className="section-title">Was ist im Glas?</h2>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
+          {SPIRIT_PRESETS.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              className={`chip ${spirit.id === s.id ? 'active' : ''}`}
+              style={{ width: '100%', padding: '0 8px', minHeight: 44 }}
+              onClick={() => selectSpirit(s.id)}
+            >
+              {s.label}
+            </button>
+          ))}
+        </div>
+        <div className="small dim" style={{ marginTop: 8 }}>
+          Automatisch {spirit.abv.toString().replace('.', ',')} % Vol. angenommen.
+        </div>
+      </section>
+
+      {/* Instant party shortcut: NO photo needed */}
+      <section className="panel">
+        <h2 className="section-title">Schnell ohne Foto</h2>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
           <button
             type="button"
-            className="btn btn-ghost btn-sm"
-            onClick={() => setShowNewGlass((v) => !v)}
+            className="btn btn-secondary"
+            style={{ flexDirection: 'column', gap: 2, padding: '10px 6px', minHeight: 68 }}
+            onClick={() => handleQuickLog(2, 'schwach')}
           >
-            <IconPlus size={15} />
-            Eigenes Glas
+            <span style={{ fontWeight: 600 }}>Schwach</span>
+            <span className="small dim">2 cl</span>
           </button>
-        </div>
-
-        <div className="form-stack">
-          <div className="field">
-            <label htmlFor="pm-glass">Glasvorlage (mit Formkorrektur)</label>
-            <select
-              id="pm-glass"
-              value={glass?.id ?? ''}
-              onChange={(e) => setGlassId(e.target.value)}
-            >
-              {glasses.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.name} (Ø {g.bottomDiameterMm}→{g.topDiameterMm} mm)
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {showNewGlass && (
-            <form className="form-stack" onSubmit={handleAddGlass} style={{ paddingTop: 6 }}>
-              <div className="field">
-                <label htmlFor="ng-name">Name des Glases</label>
-                <input
-                  id="ng-name"
-                  required
-                  value={ngName}
-                  onChange={(e) => setNgName(e.target.value)}
-                  placeholder="z. B. WG-Longdrink"
-                />
-              </div>
-              <div className="form-grid">
-                <div className="field">
-                  <label htmlFor="ng-vol">Volumen (ml)</label>
-                  <input id="ng-vol" type="number" min="20" value={ngVol} onChange={(e) => setNgVol(e.target.value)} />
-                </div>
-                <div className="field">
-                  <label htmlFor="ng-h">Höhe (mm)</label>
-                  <input id="ng-h" type="number" min="20" value={ngHeight} onChange={(e) => setNgHeight(e.target.value)} />
-                </div>
-                <div className="field">
-                  <label htmlFor="ng-bot">Ø Boden (mm)</label>
-                  <input id="ng-bot" type="number" min="10" value={ngBot} onChange={(e) => setNgBot(e.target.value)} />
-                </div>
-                <div className="field">
-                  <label htmlFor="ng-top">Ø Rand (mm)</label>
-                  <input id="ng-top" type="number" min="10" value={ngTop} onChange={(e) => setNgTop(e.target.value)} />
-                </div>
-              </div>
-              <button type="submit" className="btn btn-secondary btn-sm">
-                Glas speichern
-              </button>
-            </form>
-          )}
-
-          <div className="form-grid">
-            <div className="field">
-              <label htmlFor="pm-name">Spirituose</label>
-              <input
-                id="pm-name"
-                value={spiritName}
-                onChange={(e) => setSpiritName(e.target.value)}
-                placeholder="z. B. Vodka"
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="pm-abv">Vol.-% Spirituose</label>
-              <input
-                id="pm-abv"
-                type="number"
-                min="1"
-                max="96"
-                step="0.1"
-                value={spiritAbv}
-                onChange={(e) => setSpiritAbv(e.target.value)}
-              />
-            </div>
-          </div>
-
-          <div className="toggle-row" style={{ padding: 0 }}>
-            <span className="small muted">Aufnahme</span>
-            <div className="switch">
-              <button type="button" className={!withFood ? 'active' : ''} onClick={() => setWithFood(false)}>
-                Ohne Essen
-              </button>
-              <button type="button" className={withFood ? 'active' : ''} onClick={() => setWithFood(true)}>
-                Mit Essen
-              </button>
-            </div>
-          </div>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            style={{ flexDirection: 'column', gap: 2, padding: '10px 6px', minHeight: 68 }}
+            onClick={() => handleQuickLog(4, 'normal')}
+          >
+            <span style={{ fontWeight: 600 }}>Normal</span>
+            <span className="small dim">4 cl</span>
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            style={{ flexDirection: 'column', gap: 2, padding: '10px 6px', minHeight: 68 }}
+            onClick={() => handleQuickLog(6, 'stark')}
+          >
+            <span style={{ fontWeight: 600 }}>Stark</span>
+            <span className="small dim">6 cl</span>
+          </button>
         </div>
       </section>
 
@@ -330,21 +311,35 @@ export function PhotoMeasureView({
         </div>
       )}
 
-      {/* Photo 1: Spirit only (no ice) */}
+      {/* Simple photo flow */}
       <section className="panel">
-        <div className="toggle-row" style={{ padding: '0 0 8px' }}>
+        <div className="toggle-row" style={{ padding: '0 0 10px' }}>
           <h2 className="section-title" style={{ margin: 0 }}>
-            2. Foto 1: Nur Spirituose (ohne Eis)
+            Oder per Foto
           </h2>
-          {photo1 && (
-            <button type="button" className="small muted" onClick={() => input1Ref.current?.click()}>
-              Neu
+          <div className="switch">
+            <button type="button" className={!withFood ? 'active' : ''} onClick={() => setWithFood(false)}>
+              Leer
             </button>
-          )}
+            <button type="button" className={withFood ? 'active' : ''} onClick={() => setWithFood(true)}>
+              Gegessen
+            </button>
+          </div>
         </div>
-        <p className="small muted" style={{ margin: '0 0 12px' }}>
-          Glas möglichst gerade in die Umriss-Schablone halten. Fotos werden nicht gespeichert.
-        </p>
+
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, marginBottom: 14 }}>
+          {SIMPLE_GLASSES.map((g) => (
+            <button
+              key={g.id}
+              type="button"
+              className={`chip ${glass.id === g.id ? 'active' : ''}`}
+              style={{ width: '100%', minHeight: 42 }}
+              onClick={() => selectSize(g.id)}
+            >
+              {g.name}
+            </button>
+          ))}
+        </div>
 
         <input
           ref={input1Ref}
@@ -362,52 +357,66 @@ export function PhotoMeasureView({
         {!photo1 ? (
           <button
             type="button"
-            className="btn btn-secondary btn-block"
+            className="btn btn-primary btn-block"
+            style={{ minHeight: 56 }}
             disabled={busy}
             onClick={() => input1Ref.current?.click()}
           >
-            <IconCamera size={18} />
-            {busy ? 'Analysiere …' : 'Foto 1 aufnehmen / wählen'}
+            <IconCamera size={20} />
+            {busy ? 'Analysiere …' : 'Foto 1: Nur der Schnaps'}
           </button>
         ) : (
           <div className="form-stack">
+            <div className="toggle-row" style={{ padding: 0 }}>
+              <span className="small muted">Linie auf die Füllhöhe tippen/ziehen</span>
+              <button
+                type="button"
+                className="small muted"
+                style={{ textDecoration: 'underline' }}
+                onClick={() => input1Ref.current?.click()}
+              >
+                Neu
+              </button>
+            </div>
             {!photo1.confident && (
               <div className="alert alert-warn">
                 <IconAlert size={18} />
-                <div>
-                  Erkennung unsicher – bitte zieh die Linie per Finger genau auf die Füllhöhe der
-                  Spirituose.
-                </div>
+                <div>Unsicher erkannt – kurz auf die richtige Höhe tippen.</div>
               </div>
             )}
             <DraggableStage
               photo={photo1}
               glass={glass}
-              label="Foto 1 Spirituose"
+              label="Foto 1 Schnaps"
               onChangeHeight={(u) =>
                 setPhoto1((prev) => (prev ? { ...prev, heightFraction: u, confident: true } : prev))
               }
             />
           </div>
         )}
+
+        <div className="small dim" style={{ marginTop: 10 }}>
+          Fotos werden nicht gespeichert. Formkorrektur läuft automatisch im Hintergrund.
+        </div>
       </section>
 
-      {/* Photo 2: With mixer */}
       {photo1 && (
         <section className="panel">
           <div className="toggle-row" style={{ padding: '0 0 8px' }}>
             <h2 className="section-title" style={{ margin: 0 }}>
-              3. Foto 2: Mit Mischgetränk
+              Foto 2 (optional): Aufgefüllt
             </h2>
             {photo2 && (
-              <button type="button" className="small muted" onClick={() => input2Ref.current?.click()}>
+              <button
+                type="button"
+                className="small muted"
+                style={{ textDecoration: 'underline' }}
+                onClick={() => input2Ref.current?.click()}
+              >
                 Neu
               </button>
             )}
           </div>
-          <p className="small muted" style={{ margin: '0 0 12px' }}>
-            Optional für die Gesamtmenge. Alkoholmenge kommt allein aus Foto 1.
-          </p>
 
           <input
             ref={input2Ref}
@@ -430,22 +439,20 @@ export function PhotoMeasureView({
               onClick={() => input2Ref.current?.click()}
             >
               <IconCamera size={18} />
-              {busy ? 'Analysiere …' : 'Foto 2 aufnehmen / wählen'}
+              Foto 2: Mit Mische voll
             </button>
           ) : (
             <div className="form-stack">
               {!photo2.confident && (
                 <div className="alert alert-warn">
                   <IconAlert size={18} />
-                  <div>
-                    Erkennung unsicher – bitte die Linie manuell auf die gesamte Füllhöhe ziehen.
-                  </div>
+                  <div>Unsicher erkannt – kurz auf die Gesamthöhe tippen.</div>
                 </div>
               )}
               <DraggableStage
                 photo={photo2}
                 glass={glass}
-                label="Foto 2 mit Mischgetränk"
+                label="Foto 2 aufgefüllt"
                 onChangeHeight={(u) =>
                   setPhoto2((prev) => (prev ? { ...prev, heightFraction: u, confident: true } : prev))
                 }
@@ -455,18 +462,16 @@ export function PhotoMeasureView({
         </section>
       )}
 
-      {/* Result */}
       {result && (
         <section className="panel">
-          <h2 className="section-title">Ergebnis (inkl. Formkorrektur)</h2>
           <div className="stats-row" style={{ borderTop: 'none', paddingTop: 0, marginTop: 0 }}>
             <div>
-              <div className="stat-label">Spirituose (Foto 1)</div>
+              <div className="stat-label">{spirit.label} (Foto 1)</div>
               <div className="stat-value">{formatMl(result.spiritMl)}</div>
               <div className="stat-sub">{formatGrams(result.grams)} Alkohol</div>
             </div>
             <div>
-              <div className="stat-label">Gesamtmenge</div>
+              <div className="stat-label">Gesamt</div>
               <div className="stat-value">{formatMl(result.totalMl)}</div>
               <div className="stat-sub">
                 ca. {result.effectiveAbv.toFixed(1).replace('.', ',')} % Vol.
@@ -477,11 +482,11 @@ export function PhotoMeasureView({
           <button
             type="button"
             className="btn btn-primary btn-block"
-            style={{ marginTop: 14 }}
-            onClick={handleLog}
+            style={{ marginTop: 14, minHeight: 54 }}
+            onClick={handleLogPhoto}
           >
             <IconCheck size={18} />
-            Drink erfassen & Fotos verwerfen
+            Speichern & Fotos verwerfen
           </button>
         </section>
       )}

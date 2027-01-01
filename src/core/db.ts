@@ -33,11 +33,40 @@ export class KaterDb extends Dexie {
 
 export const db = new KaterDb();
 
+const SEED_VERSION = '2';
+
 export async function ensureSeeded(): Promise<void> {
   const templateCount = await db.templates.count();
+  const appliedVersion =
+    typeof localStorage !== 'undefined' ? localStorage.getItem('kater_seed_v') : null;
+
   if (templateCount === 0) {
     await db.templates.bulkPut(DEFAULT_DRINKS);
+    if (typeof localStorage !== 'undefined') localStorage.setItem('kater_seed_v', SEED_VERSION);
+  } else if (appliedVersion !== SEED_VERSION) {
+    // Add missing defaults and refresh built-in names/favorites without touching custom drinks
+    const existing = await db.templates.toArray();
+    const existingMap = new Map(existing.map((t) => [t.id, t]));
+    const updates: DrinkTemplate[] = [];
+    for (const def of DEFAULT_DRINKS) {
+      const cur = existingMap.get(def.id);
+      if (!cur) {
+        updates.push(def);
+      } else if (!cur.isCustom) {
+        updates.push({
+          ...cur,
+          name: def.name,
+          source: def.source,
+          favorite: cur.favorite || def.favorite,
+        });
+      }
+    }
+    if (updates.length > 0) {
+      await db.templates.bulkPut(updates);
+    }
+    if (typeof localStorage !== 'undefined') localStorage.setItem('kater_seed_v', SEED_VERSION);
   }
+
   const glassCount = await db.glasses.count();
   if (glassCount === 0) {
     await db.glasses.bulkPut(DEFAULT_GLASSES);
