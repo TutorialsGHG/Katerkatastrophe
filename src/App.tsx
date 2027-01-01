@@ -283,11 +283,14 @@ export function App() {
     setHasSavedProfile(true);
   }, []);
 
-  const handleRateHangover = useCallback(
-    async (sessionId: string, rating: number) => {
+  const handleUpdateHangover = useCallback(
+    async (
+      sessionId: string,
+      patch: Pick<Session, 'hadHangover' | 'hangoverRating' | 'hangoverSymptoms' | 'hangoverNote'>,
+    ) => {
       const s = sessions.find((x) => x.id === sessionId);
       if (!s) return;
-      const updated = { ...s, hangoverRating: rating };
+      const updated = { ...s, ...patch };
       await db.sessions.put(updated);
       setSessions((prev) => prev.map((x) => (x.id === sessionId ? updated : x)));
     },
@@ -341,6 +344,8 @@ export function App() {
           <DashboardView
             profile={profile}
             session={activeSession}
+            pastSessions={pastSessions}
+            allDrinks={allDrinks}
             drinks={sessionDrinks}
             waters={sessionWaters}
             templates={templates}
@@ -392,7 +397,7 @@ export function App() {
             sessions={pastSessions}
             allDrinks={allDrinks}
             allWaters={allWaters}
-            onRateHangover={handleRateHangover}
+            onUpdateHangover={handleUpdateHangover}
             onDeleteSession={handleDeleteSession}
           />
         )}

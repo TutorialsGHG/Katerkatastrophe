@@ -46,6 +46,15 @@ export interface WaterEntry {
 
 export type TomorrowPlan = 'entspannt' | 'normal' | 'wichtig';
 
+export type HangoverSymptom =
+  | 'kopfschmerzen'
+  | 'uebelkeit'
+  | 'muedigkeit'
+  | 'schwindel'
+  | 'durst'
+  | 'lichtempfindlich'
+  | 'konzentration';
+
 export interface Session {
   id: string;
   label: string;
@@ -54,8 +63,12 @@ export interface Session {
   /** Planned wake-up time (epoch ms) for hangover forecast. */
   wakeUpAt?: number;
   tomorrowPlan?: TomorrowPlan;
+  /** Next-day self-report: did you have a hangover? */
+  hadHangover?: boolean;
   /** Optional next-day self-rating 0–10. */
   hangoverRating?: number;
+  /** Reported symptoms on the next day. */
+  hangoverSymptoms?: HangoverSymptom[];
   hangoverNote?: string;
 }
 

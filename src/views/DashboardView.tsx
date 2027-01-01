@@ -3,6 +3,7 @@ import {
   evaluateWaterAdvice,
   forecastHangover,
   previewExtraDrink,
+  summarizePersonalHangoverHistory,
 } from '../core/calc';
 import {
   defaultWakeUpAt,
@@ -34,6 +35,8 @@ import {
 interface DashboardViewProps {
   profile: Profile;
   session: Session | null;
+  pastSessions: Session[];
+  allDrinks: DrinkEntry[];
   drinks: DrinkEntry[];
   waters: WaterEntry[];
   templates: DrinkTemplate[];
@@ -71,6 +74,8 @@ function parseTimeToNextEpoch(hhmm: string, nowMs: number): number {
 export function DashboardView({
   profile,
   session,
+  pastSessions,
+  allDrinks,
   drinks,
   waters,
   templates,
@@ -95,7 +100,11 @@ export function DashboardView({
 
   const wakeUpAt = session?.wakeUpAt ?? defaultWakeUpAt(nowMs);
   const plan: TomorrowPlan = session?.tomorrowPlan ?? 'normal';
-  const hangover = drinks.length > 0 ? forecastHangover(drinks, waters, profile, wakeUpAt, plan, nowMs) : null;
+  const personalStats = summarizePersonalHangoverHistory(pastSessions, allDrinks, profile);
+  const hangover =
+    drinks.length > 0
+      ? forecastHangover(drinks, waters, profile, wakeUpAt, plan, nowMs, personalStats)
+      : null;
 
   const previewTemplate = templates.find((t) => t.id === previewTplId) ?? templates[0] ?? null;
   const preview =

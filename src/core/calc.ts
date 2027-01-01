@@ -6,7 +6,9 @@ import type {
   GlassTemplate,
   HangoverForecast,
   HangoverRisk,
+  HangoverSymptom,
   Profile,
+  Session,
   TomorrowPlan,
   WaterAdvice,
   WaterEntry,
@@ -339,8 +341,97 @@ export function evaluateWaterAdvice(
   };
 }
 
+export const HANGOVER_SYMPTOM_LABELS: Record<HangoverSymptom, string> = {
+  kopfschmerzen: 'Kopfschmerzen',
+  uebelkeit: 'Übelkeit',
+  muedigkeit: 'Müdigkeit',
+  schwindel: 'Schwindel',
+  durst: 'Starker Durst',
+  lichtempfindlich: 'Lichtempfindlich',
+  konzentration: 'Konzentration',
+};
+
+export interface PersonalHangoverStats {
+  ratedCount: number;
+  scoreOffset: number; // -2..+2 adjustment based on personal history
+  topSymptoms: Array<{ symptom: HangoverSymptom; count: number }>;
+  avgGramsPerKgWithHangover: number | null;
+}
+
 /**
- * Hangover forecast based on wake-up time, tomorrow's plan, residual BAC, and session total.
+ * Derive a simple, transparent personal hangover adjustment from past rated sessions.
+ */
+export function summarizePersonalHangoverHistory(
+  pastSessions: Session[],
+  allDrinks: DrinkEntry[],
+  profile: Profile,
+): PersonalHangoverStats {
+  const rated = pastSessions.filter(
+    (s) => s.hadHangover !== undefined || s.hangoverRating !== undefined,
+  );
+  if (rated.length === 0) {
+    return {
+      ratedCount: 0,
+      scoreOffset: 0,
+      topSymptoms: [],
+      avgGramsPerKgWithHangover: null,
+    };
+  }
+
+  let residualSum = 0;
+  const symptomCounts = new Map<HangoverSymptom, number>();
+  const hangoverLoads: number[] = [];
+  const weight = Math.max(30, profile.weightKg);
+
+  for (const s of rated) {
+    const grams = allDrinks
+      .filter((d) => d.sessionId === s.id)
+      .reduce((acc, d) => acc + d.alcoholGrams, 0);
+    const gPerKg = grams / weight;
+    const had = s.hadHangover ?? (s.hangoverRating !== undefined && s.hangoverRating >= 2);
+    const rating = s.hangoverRating ?? (had ? 5 : 0);
+
+    // Simple baseline expected rating from alcohol load alone (0..10)
+    const expectedRating = Math.min(10, Math.max(0, (gPerKg - 0.3) * 5));
+    residualSum += rating - expectedRating;
+
+    if (had) hangoverLoads.push(gPerKg);
+    for (const sym of s.hangoverSymptoms ?? []) {
+      symptomCounts.set(sym, (symptomCounts.get(sym) ?? 0) + 1);
+    }
+  }
+
+  const avgResidual = residualSum / rated.length;
+  // Conservative step offset only when we have at least 2 rated evenings
+  let scoreOffset = 0;
+  if (rated.length >= 2) {
+    if (avgResidual >= 2.0) scoreOffset = 2;
+    else if (avgResidual >= 1.0) scoreOffset = 1;
+    else if (avgResidual <= -2.0) scoreOffset = -2;
+    else if (avgResidual <= -1.0) scoreOffset = -1;
+  }
+
+  const topSymptoms = Array.from(symptomCounts.entries())
+    .map(([symptom, count]) => ({ symptom, count }))
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 3);
+
+  const avgGramsPerKgWithHangover =
+    hangoverLoads.length > 0
+      ? hangoverLoads.reduce((a, b) => a + b, 0) / hangoverLoads.length
+      : null;
+
+  return {
+    ratedCount: rated.length,
+    scoreOffset,
+    topSymptoms,
+    avgGramsPerKgWithHangover,
+  };
+}
+
+/**
+ * Hangover forecast based on wake-up time, tomorrow's plan, residual BAC, session total,
+ * and optional personal history calibration from past rated evenings.
  */
 export function forecastHangover(
   drinks: DrinkEntry[],
@@ -349,6 +440,7 @@ export function forecastHangover(
   wakeUpAt: number,
   plan: TomorrowPlan,
   nowMs: number,
+  personalStats?: PersonalHangoverStats,
 ): HangoverForecast {
   const summary = calculateBac(drinks, profile, wakeUpAt);
   const residual = sampleAt(summary.points, wakeUpAt);
@@ -396,6 +488,26 @@ export function forecastHangover(
   if (plan === 'wichtig' && score >= 2) {
     score += 1;
     reasons.push('Wichtiger Termin morgen – wenig Spielraum zum Auskurieren.');
+  }
+
+  // Personal calibration from past evenings
+  if (personalStats && personalStats.ratedCount >= 2 && personalStats.scoreOffset !== 0) {
+    score += personalStats.scoreOffset;
+    if (personalStats.scoreOffset > 0) {
+      reasons.push(
+        `Aus deinen ${personalStats.ratedCount} bisherigen Bewertungen: Du bekommst eher stärkeren Kater als der Durchschnitt.`,
+      );
+    } else {
+      reasons.push(
+        `Aus deinen ${personalStats.ratedCount} bisherigen Bewertungen: Du steckst ähnliche Mengen bisher milder weg.`,
+      );
+    }
+  }
+  if (personalStats && personalStats.topSymptoms.length > 0 && score >= 3) {
+    const names = personalStats.topSymptoms
+      .map((s) => HANGOVER_SYMPTOM_LABELS[s.symptom])
+      .join(', ');
+    reasons.push(`Deine häufigsten Symptome bisher: ${names}.`);
   }
 
   // Water note (honest)

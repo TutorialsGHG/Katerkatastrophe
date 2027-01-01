@@ -7,6 +7,7 @@ import {
   frustumVolumeFraction,
   glassVolumeAtHeight,
   previewExtraDrink,
+  summarizePersonalHangoverHistory,
   watsonTotalBodyWaterL,
   widmarkR,
 } from './calc';
@@ -176,5 +177,37 @@ describe('water & hangover helpers', () => {
     const heavy = forecastHangover(drinks, [], maleProfile, t0 + 6 * 3_600_000, 'wichtig', t0 + 2 * 3_600_000);
     expect(['hoch', 'sehr hoch']).toContain(heavy.risk);
     expect(heavy.residualAtWake.high).toBeGreaterThan(0.1);
+  });
+
+  it('calibrates personal hangover stats from past rated evenings and symptoms', () => {
+    const pastSessions = [
+      {
+        id: 'p1',
+        label: 'Fr',
+        startedAt: t0,
+        endedAt: t0 + 3_600_000,
+        hadHangover: true,
+        hangoverRating: 8,
+        hangoverSymptoms: ['kopfschmerzen' as const, 'muedigkeit' as const],
+      },
+      {
+        id: 'p2',
+        label: 'Sa',
+        startedAt: t0 + 86_400_000,
+        endedAt: t0 + 90_000_000,
+        hadHangover: true,
+        hangoverRating: 7,
+        hangoverSymptoms: ['kopfschmerzen' as const],
+      },
+    ];
+    const allDrinks = [
+      { ...makeDrink({ id: 'd1', volumeMl: 500, abvPercent: 5 }), sessionId: 'p1' },
+      { ...makeDrink({ id: 'd2', volumeMl: 500, abvPercent: 5 }), sessionId: 'p2' },
+    ];
+    const stats = summarizePersonalHangoverHistory(pastSessions, allDrinks, maleProfile);
+    expect(stats.ratedCount).toBe(2);
+    expect(stats.scoreOffset).toBeGreaterThan(0);
+    expect(stats.topSymptoms[0].symptom).toBe('kopfschmerzen');
+    expect(stats.avgGramsPerKgWithHangover).toBeCloseTo(20 / 80, 2);
   });
 });

@@ -72,23 +72,30 @@ export function DrinksView({
 
   return (
     <>
-      <div className="toggle-row" style={{ padding: 0 }}>
-        <span className="small muted">Aufnahme</span>
-        <div className="switch">
-          <button
-            type="button"
-            className={!withFoodDefault ? 'active' : ''}
-            onClick={() => onChangeWithFoodDefault(false)}
-          >
-            Ohne Essen
-          </button>
-          <button
-            type="button"
-            className={withFoodDefault ? 'active' : ''}
-            onClick={() => onChangeWithFoodDefault(true)}
-          >
-            Mit Essen
-          </button>
+      <div>
+        <div className="toggle-row" style={{ padding: 0 }}>
+          <span className="small muted">Aufnahme</span>
+          <div className="switch">
+            <button
+              type="button"
+              className={!withFoodDefault ? 'active' : ''}
+              onClick={() => onChangeWithFoodDefault(false)}
+            >
+              Ohne Essen
+            </button>
+            <button
+              type="button"
+              className={withFoodDefault ? 'active' : ''}
+              onClick={() => onChangeWithFoodDefault(true)}
+            >
+              Mit Essen
+            </button>
+          </div>
+        </div>
+        <div className="small dim" style={{ marginTop: 4 }}>
+          {withFoodDefault
+            ? 'Mit Essen: Alkohol geht langsamer ins Blut (Höchstwert nach ca. 80 Min.).'
+            : 'Ohne Essen: Alkohol geht schneller ins Blut (Höchstwert nach ca. 35 Min.).'}
         </div>
       </div>
 
